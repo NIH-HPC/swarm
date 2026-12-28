@@ -13,6 +13,8 @@ swarm_cleanup:
 	@echo installing swarm_cleanup
 	install -p -m 0740 -o root -g staff swarm_cleanup /usr/local/sbin
 	ls -l /usr/local/sbin/swarm_cleanup
+	install -p -m 0740 -o root -g staff swarm_cleanup_user_check /usr/local/sbin
+	ls -l /usr/local/sbin/swarm_cleanup_user_check
 
 webpages:
 	@echo installing webpages

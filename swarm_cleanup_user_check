@@ -1,0 +1,87 @@
+#!/bin/bash
+#
+# swarm_cleanup_user_check.sh
+# Run "swarm_cleanup --user <user>" for each user directory over the size limit.
+#
+# Usage:
+#   swarm_cleanup_user_check.sh [-n]
+#     -n   dry run: show what would be cleaned, but change nothing
+
+set -uo pipefail
+
+BASE_DIR="/spin1/swarm"
+SWARM_CLEANUP="/usr/local/sbin/swarm_cleanup"
+LIMIT_MB=1024
+DRY_RUN=0
+
+# Command that produces "<path> <size>M" lines.
+# du prints "<size> <path>", so awk swaps the two columns.
+get_usage() {
+    du -BM --max-depth=1 -- "$BASE_DIR" | awk -F'\t' '{print $2, $1}'
+}
+
+while getopts ":n" opt; do
+    case "$opt" in
+        n) DRY_RUN=1 ;;
+        *) echo "Usage: $0 [-n]" >&2; exit 2 ;;
+    esac
+done
+
+if [[ ! -d "$BASE_DIR" ]]; then
+    echo "ERROR: $BASE_DIR is not a directory" >&2
+    exit 1
+fi
+
+if (( ! DRY_RUN )) && ! command -v $SWARM_CLEANUP >/dev/null 2>&1; then
+    echo "ERROR: swarm_cleanup not found in PATH" >&2
+    exit 1
+fi
+
+# du returns non-zero if any file is unreadable or vanishes during the scan.
+# Keep going with what was measured, but say so.
+if ! usage=$(get_usage); then
+    echo "WARNING: usage command reported errors; sizes may be incomplete" >&2
+fi
+
+if [[ -z "$usage" ]]; then
+    echo "ERROR: usage command returned no output" >&2
+    exit 1
+fi
+
+status=0
+
+while read -r path size extra; do
+    # Expect exactly two columns, the second being digits followed by M
+    [[ -z "$extra" && "$size" =~ ^[0-9]+M$ ]] || continue
+
+    # Only direct children of BASE_DIR (this skips the total line)
+    [[ "$path" == "$BASE_DIR"/* ]] || continue
+    user=${path#"$BASE_DIR"/}
+    [[ "$user" != */* ]] || continue
+
+    # Skip hidden entries such as .cleanup
+    [[ "$user" != .* ]] || continue
+
+    mb=${size%M}
+    (( 10#$mb > LIMIT_MB )) || continue
+
+    # Refuse names that are not plausible usernames
+    if [[ ! "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+        echo "WARNING: skipping unexpected directory name: $path" >&2
+        status=1
+        continue
+    fi
+
+    if (( DRY_RUN )); then
+        echo "DRY RUN: $SWARM_CLEANUP --delete-age 1 --user $user (${size})"
+    else
+        echo "Cleaning up $user (${size})"
+        # </dev/null stops swarm_cleanup from consuming the loop's input
+        if ! $SWARM_CLEANUP --delete-age 1 --user "$user" </dev/null; then
+            echo "ERROR: swarm_cleanup failed for $user" >&2
+            status=1
+        fi
+    fi
+done <<< "$usage"
+
+exit "$status"
