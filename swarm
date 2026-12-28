@@ -101,7 +101,7 @@ sub setDefaults
 {
   $PAR->{programname} = 'swarm';                                # Program name is swarm, duh
   $PAR->{version} = '26.6.1';                                   # Version
-  $PAR->{swarm_base} = "/spin1/swarm";                          # The base directory where all command scripts live
+  $PAR->{'swarm-base'} = "/spin1/swarm";                        # The base directory where all command scripts live
   $PAR->{user} = (getpwuid($>))[0];                             # Who is running swarm?
   chomp($PAR->{host} = `/bin/hostname`);                        # On what host is swarm being run?
   $PAR->{pwd} = $ENV{'PWD'};                                    # what directory is this?
@@ -123,22 +123,6 @@ sub setDefaults
 # Special introduction
   $PAR->{run_threaded_swarm_commands} = 
                   $FindBin::Bin."/run_threaded_swarm_commands"; # script to run swarm commands in threaded fashion
-
-# Special: phipii partition
-  $PAR->{swarm_base} = "/phipii/swarm" if (-f "/PHIPII");       # The base directory for phipii partition
-
-# Create the basedir where the batch script and command scripts will be written
-  $PAR->{basedir} = "$PAR->{swarm_base}/$PAR->{user}";          # The base for users
-  isDirCreateable($PAR->{basedir}) || dieWithError("can't write to $PAR->{basedir}");
-  if (!-d $PAR->{basedir}) {
-    mkdir $PAR->{basedir} || dieWithError("Can't create swarm script basedir!");
-    chmod 02750,$PAR->{basedir};
-  }
-
-# Make sure the tempdir_base is writeable
-  $PAR->{tempdir_base} = $PAR->{swarm_base}."/.tempdir";        # The base directory for the tempdir_index files
-  dieWithError("tempdir_base doesn't exist!") unless (-d $PAR->{tempdir_base});
-  dieWithError("tempdir_base isn't writable!") unless (-w $PAR->{tempdir_base});
 
 # Make sure sbatch is accessible
   dieWithError("Can't find sbatch.  Is slurm in your path?") unless (`which sbatch 2>/dev/null`);
@@ -201,6 +185,7 @@ sub setDefaults
     { 'epilog-time'  => {d=>"time needed to run epilog (default 10 min)",t=>'s',e=>'[str]',G=>'Advanced',D=>1},},
     { 'oldpack'      => {d=>"do not condense packed output",G=>'Advanced',D=>1},},
     { 'joblog'       => {d=>"create joblog file (with -p)",G=>'Advanced',D=>1},},
+    { 'swarm-base'   => {d=>"directory to which temporary files are to be written (default is /spin1/swarm/)",t=>'s',e=>'[dir]',G=>'Advanced',D=>1},},
 #    { 'evaluate'     => {d=>"only keep commands that evaluate as true (EXPERIMENTAL)",G=>'Advanced',D=>1},},
 # Hidden
     #{ 'logfile'      => {d=>"use alternate logfile",o=>['logfile'],G=>'Hidden',D=>1},},
@@ -1044,6 +1029,41 @@ sub setOptions
 # Default verbosity
   $OPT{verbose} = 0 if (not defined $OPT{verbose});
 
+# Deal with swarm-base
+  if ((defined $OPT{'swarm-base'}) && ($OPT{'swarm-base'} ne '/spin1/swarm')) {
+      $PAR->{'swarm-base'} = $OPT{'swarm-base'};
+      $PAR->{maxspace} = 1024*1024*1024*1024*1024;                    # Give 'em all the rope they need
+  }
+
+# Create the basedir where the batch script and command scripts will be written
+
+  if (-f "/PHIPII") {                                                 # phipii partition basedir
+      $PAR->{'swarm-base'} = "/phipii/swarm" if (-f "/PHIPII");
+  }
+  elsif ($OPT{'swarm-base'}) {                                        # Optional basedir for users
+      $PAR->{basedir} = "$PAR->{'swarm-base'}/swarm";
+  }
+  else {
+      $PAR->{basedir} = "$PAR->{'swarm-base'}/$PAR->{user}";          # Standard basedir for users
+  }
+
+  isDirCreateable($PAR->{basedir}) || dieWithError("can't write to $PAR->{basedir}");
+  if (!-d $PAR->{basedir}) {
+    mkdir $PAR->{basedir} || dieWithError("Can't create swarm script basedir!");
+    chmod 02750,$PAR->{basedir};
+  }
+
+# Make sure the tempdir_base is writeable
+  if ($OPT{'swarm-base'}) {
+      $PAR->{tempdir_base} = $PAR->{'swarm-base'}."/swarm/tempdir"; # Not important?
+      mkdir $PAR->{tempdir_base}; 
+  }
+  else {
+      $PAR->{tempdir_base} = $PAR->{'swarm-base'}."/.tempdir"; # The base directory for the tempdir_index files
+  }
+  dieWithError("tempdir_base doesn't exist!") unless (-d $PAR->{tempdir_base});
+  dieWithError("tempdir_base isn't writable!") unless (-w $PAR->{tempdir_base});
+
 # Create a temporary name for the batch script and command script directory.
   (undef,$PAR->{tempname}) = tempfile('XXXXXXXXXXXX',OPEN => 0);
   $PAR->{tempdir} = "$PAR->{basedir}/$PAR->{tempname}";
@@ -1191,7 +1211,7 @@ sub writeLog
           . "soptions="   .$x                      ."; "
           . "njobs="      .$PAR->{subjobs}         ."; "
           . "tempname="   .$PAR->{tempname}        ."; "
-          . "base="       .$PAR->{swarm_base}      ."; "
+          . "base="       .$PAR->{'swarm-base'}    ."; "
           . "job-name="   .$PAR->{'job-name'}      ."; "
           . "command="    .$PAR->{commandLine}     ."\n";
 
